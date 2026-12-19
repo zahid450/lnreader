@@ -1,1 +1,0 @@
-ALTER TABLE `NovelCategory` ADD `pinned` integer DEFAULT false NOT NULL;

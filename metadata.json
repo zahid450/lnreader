@@ -1,0 +1,5 @@
+{
+  "name": "LNReader",
+  "description": "Free and open-source light novel reader for Android with offline library, EPUB/TXT import, public-domain catalog browsing, plugin repository management, reading stats, and built-in TTS.",
+  "requestFramePermissions": []
+}
