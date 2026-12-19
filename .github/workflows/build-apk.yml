@@ -32,6 +32,20 @@ jobs:
             base64 -d debug.keystore.base64 > debug.keystore
           fi
 
+      - name: Restore google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Restored app/google-services.json from secret."
+            else
+              echo "::error::app/google-services.json is missing. Add it as a repository secret named GOOGLE_SERVICES_JSON or upload it to app/google-services.json."
+              exit 1
+            fi
+          fi
+
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
