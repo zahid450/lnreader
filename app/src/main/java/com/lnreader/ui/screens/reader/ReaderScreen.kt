@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,8 +61,13 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -91,7 +97,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lnreader.data.ai.LNReaderAiService
 import com.lnreader.data.preferences.AppSettings
+import com.lnreader.data.preferences.DefaultAiSettings
 import com.lnreader.data.preferences.ReaderFont
 import com.lnreader.data.preferences.ReaderTextAlign
 import com.lnreader.data.preferences.ReaderThemePreset
@@ -99,7 +107,9 @@ import com.lnreader.data.preferences.SettingsDataStore
 import com.lnreader.data.reader.HtmlContentParser
 import com.lnreader.data.reader.ReaderBlock
 import com.lnreader.data.repository.LNReaderRepository
+import com.lnreader.data.tts.TtsTextProcessor
 import com.lnreader.ui.theme.toFontFamily
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -112,13 +122,15 @@ fun ReaderScreen(
     repository: LNReaderRepository,
     settingsStore: SettingsDataStore,
     settings: AppSettings,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenTtsSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val novel by repository.observeNovel(novelId).collectAsStateWithLifecycle(initialValue = null)
     val chapters by repository.observeChapters(novelId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val pronunciationRules by repository.pronunciationRules.collectAsStateWithLifecycle(initialValue = emptyList())
     var activeChapterId by remember(initialChapterId) { mutableLongStateOf(initialChapterId) }
     val activeChapter = chapters.firstOrNull { it.id == activeChapterId }
     val activeIndex = chapters.indexOfFirst { it.id == activeChapterId }
@@ -127,10 +139,87 @@ fun ReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showChapterSheet by remember { mutableStateOf(false) }
     var showTtsSheet by remember { mutableStateOf(false) }
+    var showTranslateSheet by remember { mutableStateOf(false) }
+
+    // On-demand chapter translation state
+    var selectedTargetLang by remember(settings.aiTargetLanguage) { mutableStateOf(settings.aiTargetLanguage) }
+    var showTranslated by remember { mutableStateOf(false) }
+    var isTranslating by remember { mutableStateOf(false) }
+    var translationError by remember { mutableStateOf<String?>(null) }
+    var translatedTitle by remember { mutableStateOf<String?>(null) }
+    var translatedBody by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeChapterId, selectedTargetLang) {
+        val cached = repository.getChapterTranslation(activeChapterId, selectedTargetLang)
+        if (cached != null) {
+            translatedTitle = cached.translatedTitle
+            translatedBody = cached.translatedContent
+        } else {
+            translatedTitle = null
+            translatedBody = null
+            showTranslated = false
+        }
+        translationError = null
+    }
 
     val listState = rememberLazyListState()
-    val blocks = remember(activeChapter?.content) {
+    val originalBlocks = remember(activeChapter?.content) {
         HtmlContentParser.parseToBlocks(activeChapter?.content.orEmpty())
+    }
+    val translatedBlocks = remember(translatedBody) {
+        val text = translatedBody.orEmpty()
+        if (text.isBlank()) emptyList()
+        else {
+            val html = text.split(Regex("\n{2,}"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n") { p ->
+                    val esc = p.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                    "<p>$esc</p>"
+                }
+            HtmlContentParser.parseToBlocks(html)
+        }
+    }
+    val blocks = if (showTranslated && translatedBlocks.isNotEmpty()) translatedBlocks else originalBlocks
+    val displayedTitle = if (showTranslated && !translatedTitle.isNullOrBlank()) translatedTitle.orEmpty()
+    else activeChapter?.name.orEmpty()
+
+    fun runChapterTranslation(lang: String) {
+        val chapter = activeChapter ?: return
+        val plainParagraphs = originalBlocks.mapNotNull { it.plainText.takeIf(String::isNotBlank) }
+        scope.launch {
+            isTranslating = true
+            translationError = null
+            showTranslated = true
+            try {
+                val (tTitle, tBody) = LNReaderAiService.streamChapterTranslation(
+                    chapterTitle = chapter.name,
+                    plainParagraphs = plainParagraphs,
+                    targetLanguage = lang,
+                    customPrompt = settings.aiTranslationPrompt,
+                    onProgress = { partialTitle, partialBody ->
+                        translatedTitle = partialTitle
+                        translatedBody = partialBody
+                    }
+                )
+                translatedTitle = tTitle
+                translatedBody = tBody
+                repository.saveChapterTranslation(
+                    chapterId = chapter.id,
+                    novelId = novelId,
+                    targetLanguage = lang,
+                    translatedTitle = tTitle,
+                    translatedContent = tBody
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                translationError = e.localizedMessage ?: "Chapter translation failed."
+                showTranslated = false
+            } finally {
+                isTranslating = false
+            }
+        }
     }
 
     val readerBg = Color(settings.readerTheme.backgroundHex)
@@ -164,7 +253,15 @@ fun ReaderScreen(
 
     fun speakParagraph(index: Int) {
         val target = blocks.getOrNull(index)
-        if (target == null || target.plainText.isBlank()) {
+        val processed = target?.plainText?.let { raw ->
+            TtsTextProcessor.processForSpeech(
+                input = raw,
+                bracketSilenceEnabled = settings.ttsBracketSilenceEnabled,
+                bracketPairs = settings.ttsBracketPairs,
+                pronunciationRules = pronunciationRules
+            )
+        }.orEmpty()
+        if (target == null || processed.isBlank()) {
             if (index + 1 < blocks.size) {
                 speakParagraph(index + 1)
             } else {
@@ -176,7 +273,7 @@ fun ReaderScreen(
         ttsSpeaking = true
         tts.setSpeechRate(settings.ttsSpeechRate)
         tts.setPitch(settings.ttsPitch)
-        tts.speak(target.plainText, TextToSpeech.QUEUE_FLUSH, null, "p_$index")
+        tts.speak(processed, TextToSpeech.QUEUE_FLUSH, null, "p_$index")
         scope.launch {
             listState.animateScrollToItem((index + 1).coerceAtMost(blocks.size))
         }
@@ -284,13 +381,30 @@ fun ReaderScreen(
                 item(key = "chapter_header") {
                     Column(modifier = Modifier.padding(bottom = 12.dp)) {
                         Text(
-                            text = activeChapter.name,
+                            text = displayedTitle,
                             fontFamily = readerFontFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = (settings.readerTextSize + 6f).sp,
                             lineHeight = (settings.readerTextSize + 12f).sp,
                             color = readerFg
                         )
+                        if (isTranslating) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                "Translating to $selectedTargetLang…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (translationError != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                translationError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         HorizontalDivider(color = readerFg.copy(alpha = 0.2f))
                     }
@@ -516,6 +630,16 @@ fun ReaderScreen(
                     ) {
                         IconButton(onClick = { showChapterSheet = true }) {
                             Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = "Chapters", tint = readerFg)
+                        }
+                        IconButton(
+                            onClick = { showTranslateSheet = true },
+                            modifier = Modifier.testTag("reader_translate_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Translate,
+                                contentDescription = "Translate chapter",
+                                tint = if (showTranslated || isTranslating) MaterialTheme.colorScheme.primary else readerFg
+                            )
                         }
                         IconButton(onClick = { showTtsSheet = true }) {
                             Icon(
@@ -773,7 +897,84 @@ fun ReaderScreen(
                     )
                     Text(String.format(Locale.US, "%.2fx", settings.ttsPitch), modifier = Modifier.width(48.dp))
                 }
+                OutlinedButton(
+                    onClick = {
+                        showTtsSheet = false
+                        onOpenTtsSettings()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Pronunciation & Bracket Silence")
+                }
+            }
+        }
+    }
+
+    if (showTranslateSheet) {
+        ModalBottomSheet(onDismissRequest = { showTranslateSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text("AI Chapter Translation", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Powered by built-in Gemini (Firebase AI Logic). Translations are cached offline per chapter.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (!translatedBody.isNullOrBlank()) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = !showTranslated,
+                            onClick = { showTranslated = false },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2)
+                        ) { Text("Original") }
+                        SegmentedButton(
+                            selected = showTranslated,
+                            onClick = { showTranslated = true },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2)
+                        ) { Text("Translated") }
+                    }
+                }
+
+                Text("Target language", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DefaultAiSettings.SUPPORTED_LANGUAGES.forEach { lang ->
+                        FilterChip(
+                            selected = selectedTargetLang.equals(lang, ignoreCase = true),
+                            onClick = { selectedTargetLang = lang },
+                            label = { Text(lang) }
+                        )
+                    }
+                }
+
+                Button(
+                    enabled = !isTranslating,
+                    onClick = {
+                        showTranslateSheet = false
+                        runChapterTranslation(selectedTargetLang)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reader_run_translate_button")
+                ) {
+                    Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (!translatedBody.isNullOrBlank()) "Re-translate to $selectedTargetLang"
+                        else "Translate to $selectedTargetLang"
+                    )
+                }
             }
         }
     }
 }
+

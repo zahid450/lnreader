@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CloudOff
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,6 +58,8 @@ fun MoreScreen(
     onOpenAppearanceSettings: () -> Unit,
     onOpenReaderSettings: () -> Unit,
     onOpenGeneralSettings: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onOpenTtsSettings: () -> Unit,
     onOpenAbout: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -145,6 +149,8 @@ fun MoreScreen(
             }
 
             item { MoreRow(Icons.Rounded.Palette, "Appearance", "Theme preset, dark mode & AMOLED", onOpenAppearanceSettings) }
+            item { MoreRow(Icons.Rounded.AutoAwesome, "AI & Automation", "Built-in Gemini, translation & auto-download", onOpenAiSettings) }
+            item { MoreRow(Icons.Rounded.RecordVoiceOver, "TTS Pronunciation & Brackets", "Custom dictionary & bracket silence", onOpenTtsSettings) }
             item { MoreRow(Icons.Rounded.AutoStories, "Reader", "Fonts, spacing, colors & TTS defaults", onOpenReaderSettings) }
             item { MoreRow(Icons.Rounded.Settings, "General", "Navigation tabs & display preferences", onOpenGeneralSettings) }
             item { MoreRow(Icons.Rounded.Info, "About", "Version, license & credits", onOpenAbout) }

@@ -31,14 +31,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,6 +86,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnreader.R
+import com.lnreader.data.downloads.BatchDownloadManager
+import com.lnreader.data.exporter.BatchEpubExportManager
+import com.lnreader.data.exporter.ExportItemStatus
 import com.lnreader.data.importer.BookImporter
 import com.lnreader.data.local.CategoryWithCount
 import com.lnreader.data.local.NovelCategoryEntity
@@ -99,6 +109,8 @@ fun LibraryScreen(
     repository: LNReaderRepository,
     settingsStore: SettingsDataStore,
     settings: AppSettings,
+    downloadManager: BatchDownloadManager,
+    exportManager: BatchEpubExportManager,
     onOpenNovel: (Long) -> Unit,
     onOpenBrowse: () -> Unit,
     onOpenCategories: () -> Unit
@@ -109,12 +121,15 @@ fun LibraryScreen(
     val allNovels by repository.libraryNovels.collectAsStateWithLifecycle(initialValue = emptyList())
     val categories by repository.categoriesWithCount.collectAsStateWithLifecycle(initialValue = emptyList())
     val links by repository.allNovelCategories.collectAsStateWithLifecycle(initialValue = emptyList())
+    val exportState by exportManager.state.collectAsStateWithLifecycle()
 
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showFilterSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var isImporting by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectionMode = selectedIds.isNotEmpty()
 
     // Filters
     var filterDownloaded by rememberSaveable { mutableStateOf(false) }
@@ -123,6 +138,28 @@ fun LibraryScreen(
     var filterCompleted by rememberSaveable { mutableStateOf(false) }
 
     var selectedCategoryIndex by rememberSaveable { mutableIntStateOf(0) }
+
+    val exportFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null && selectedIds.isNotEmpty()) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            val idsToExport = selectedIds.toList()
+            selectedIds = emptySet()
+            scope.launch { settingsStore.update { it.copy(epubExportTreeUri = uri.toString()) } }
+            exportManager.enqueueBatchExport(
+                novelIds = idsToExport,
+                treeUri = uri,
+                skipExisting = settings.epubExportSkipExisting
+            )
+        }
+    }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -201,81 +238,141 @@ fun LibraryScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Library",
-                            style = MaterialTheme.typography.headlineMedium
-                        )
-                        if (allNovels.isNotEmpty()) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(999.dp)
+            if (selectionMode) {
+                TopAppBar(
+                    title = { Text("${selectedIds.size} selected") },
+                    navigationIcon = {
+                        IconButton(onClick = { selectedIds = emptySet() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            selectedIds = displayedNovels.map { it.first.id }.toSet()
+                        }) {
+                            Icon(Icons.Rounded.SelectAll, contentDescription = "Select all")
+                        }
+                        IconButton(
+                            onClick = {
+                                val ids = selectedIds.toList()
+                                selectedIds = emptySet()
+                                scope.launch {
+                                    val msg = downloadManager.enqueueNovels(ids)
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.testTag("library_batch_download_button")
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = "Download selected novels")
+                        }
+                        IconButton(
+                            onClick = {
+                                if (settings.epubExportTreeUri.isNotBlank()) {
+                                    val ids = selectedIds.toList()
+                                    selectedIds = emptySet()
+                                    exportManager.enqueueBatchExport(
+                                        novelIds = ids,
+                                        treeUri = Uri.parse(settings.epubExportTreeUri),
+                                        skipExisting = settings.epubExportSkipExisting
+                                    )
+                                } else {
+                                    exportFolderLauncher.launch(null)
+                                }
+                            },
+                            modifier = Modifier.testTag("library_batch_export_button")
+                        ) {
+                            Icon(Icons.Rounded.FileDownload, contentDescription = "Export selected as EPUB")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                )
+            } else {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Library",
+                                style = MaterialTheme.typography.headlineMedium
+                            )
+                            if (allNovels.isNotEmpty()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = allNovels.size.toString(),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { searchOpen = !searchOpen },
+                            modifier = Modifier.testTag("library_search_button")
+                        ) {
+                            Icon(
+                                imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = "Search library"
+                            )
+                        }
+                        IconButton(
+                            onClick = { showFilterSheet = true },
+                            modifier = Modifier.testTag("library_filter_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FilterList,
+                                contentDescription = "Filter and sort",
+                                tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
                             ) {
-                                Text(
-                                    text = allNovels.size.toString(),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                DropdownMenuItem(
+                                    text = { Text("Import EPUB / TXT") },
+                                    leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        importLauncher.launch(arrayOf("application/epub+zip", "application/epub", "text/plain", "*/*"))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Select all for batch action") },
+                                    leadingIcon = { Icon(Icons.Rounded.SelectAll, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        selectedIds = displayedNovels.map { it.first.id }.toSet()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Edit categories") },
+                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onOpenCategories()
+                                    }
                                 )
                             }
                         }
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { searchOpen = !searchOpen },
-                        modifier = Modifier.testTag("library_search_button")
-                    ) {
-                        Icon(
-                            imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "Search library"
-                        )
-                    }
-                    IconButton(
-                        onClick = { showFilterSheet = true },
-                        modifier = Modifier.testTag("library_filter_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FilterList,
-                            contentDescription = "Filter and sort",
-                            tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
-                        }
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Import EPUB / TXT") },
-                                leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    importLauncher.launch(arrayOf("application/epub+zip", "application/epub", "text/plain", "*/*"))
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Edit categories") },
-                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onOpenCategories()
-                                }
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
                 )
-            )
+            }
         }
     ) { padding ->
         Column(
@@ -303,6 +400,30 @@ fun LibraryScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .testTag("library_search_input")
                 )
+            }
+
+            if (exportState.isRunning) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Exporting EPUB (${exportState.processedCount + 1}/${exportState.totalCount}): ${exportState.currentNovelName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { exportManager.cancel() }) { Text("Cancel") }
+                        }
+                        LinearProgressIndicator(
+                            progress = { exportState.currentProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
 
             if (settings.downloadedOnlyMode) {
@@ -397,15 +518,19 @@ fun LibraryScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(displayedNovels, key = { it.first.id }) { (novel, isPinned) ->
+                                val isSelected = novel.id in selectedIds
                                 LibraryListRow(
                                     novel = novel,
                                     isPinned = isPinned,
+                                    isSelected = isSelected,
                                     settings = settings,
-                                    onClick = { onOpenNovel(novel.id) },
+                                    onClick = {
+                                        if (selectionMode) {
+                                            selectedIds = if (isSelected) selectedIds - novel.id else selectedIds + novel.id
+                                        } else onOpenNovel(novel.id)
+                                    },
                                     onLongClick = {
-                                        activeCategory?.let { cat ->
-                                            scope.launch { repository.setNovelPinned(novel.id, cat.id, !isPinned) }
-                                        }
+                                        selectedIds = if (isSelected) selectedIds - novel.id else selectedIds + novel.id
                                     }
                                 )
                             }
@@ -422,16 +547,20 @@ fun LibraryScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(displayedNovels, key = { it.first.id }) { (novel, isPinned) ->
+                                val isSelected = novel.id in selectedIds
                                 LibraryGridCard(
                                     novel = novel,
                                     compact = settings.displayMode == LibraryDisplayMode.COMPACT_GRID,
                                     isPinned = isPinned,
+                                    isSelected = isSelected,
                                     settings = settings,
-                                    onClick = { onOpenNovel(novel.id) },
+                                    onClick = {
+                                        if (selectionMode) {
+                                            selectedIds = if (isSelected) selectedIds - novel.id else selectedIds + novel.id
+                                        } else onOpenNovel(novel.id)
+                                    },
                                     onLongClick = {
-                                        activeCategory?.let { cat ->
-                                            scope.launch { repository.setNovelPinned(novel.id, cat.id, !isPinned) }
-                                        }
+                                        selectedIds = if (isSelected) selectedIds - novel.id else selectedIds + novel.id
                                     }
                                 )
                             }
@@ -556,6 +685,37 @@ fun LibraryScreen(
             }
         }
     }
+    if (exportState.summaryVisible) {
+        AlertDialog(
+            onDismissRequest = { exportManager.dismissSummary() },
+            title = { Text("Batch EPUB Export Summary") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Succeeded: ${exportState.succeeded}  •  Skipped: ${exportState.skipped}  •  Failed: ${exportState.failed}",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    exportState.results.take(8).forEach { r ->
+                        val color = when (r.status) {
+                            ExportItemStatus.SUCCEEDED -> MaterialTheme.colorScheme.primary
+                            ExportItemStatus.SKIPPED -> MaterialTheme.colorScheme.tertiary
+                            ExportItemStatus.FAILED -> MaterialTheme.colorScheme.error
+                        }
+                        Text(
+                            "${r.status.name}: ${r.novelName} — ${r.detail}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = color,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { exportManager.dismissSummary() }) { Text("Close") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -564,6 +724,7 @@ private fun LibraryGridCard(
     novel: NovelEntity,
     compact: Boolean,
     isPinned: Boolean,
+    isSelected: Boolean = false,
     settings: AppSettings,
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -572,7 +733,9 @@ private fun LibraryGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(if (isSelected) 4.dp else 0.dp)
             .testTag("library_novel_${novel.id}")
     ) {
         Box(
@@ -595,6 +758,17 @@ private fun LibraryGridCard(
                     .align(Alignment.TopStart)
                     .padding(6.dp)
             )
+            if (isSelected) {
+                Icon(
+                    Icons.Rounded.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(22.dp)
+                )
+            }
             if (compact) {
                 Box(
                     modifier = Modifier
@@ -645,13 +819,15 @@ private fun LibraryGridCard(
 private fun LibraryListRow(
     novel: NovelEntity,
     isPinned: Boolean,
+    isSelected: Boolean = false,
     settings: AppSettings,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))

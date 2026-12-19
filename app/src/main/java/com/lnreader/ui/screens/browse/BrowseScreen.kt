@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Source
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -67,10 +68,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.lnreader.data.importer.BookImporter
+import com.lnreader.data.remote.CloudflareDetector
 import com.lnreader.data.remote.GutendexService
 import com.lnreader.data.remote.PluginRepoService
 import com.lnreader.data.remote.RemotePluginItem
 import com.lnreader.data.repository.LNReaderRepository
+import com.lnreader.ui.components.CloudflareAlertBanner
 import com.lnreader.ui.components.EmptyStatePanel
 import kotlinx.coroutines.launch
 
@@ -80,6 +83,7 @@ fun BrowseScreen(
     repository: LNReaderRepository,
     onOpenSource: (pluginId: String, pluginName: String, siteUrl: String, query: String) -> Unit,
     onOpenGlobalSearch: (String) -> Unit,
+    onOpenUnifiedBrowse: () -> Unit,
     onOpenRepositories: () -> Unit,
     onOpenWebView: (title: String, url: String) -> Unit,
     onOpenNovel: (Long) -> Unit
@@ -87,6 +91,7 @@ fun BrowseScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repos by repository.repositories.collectAsStateWithLifecycle(initialValue = emptyList())
+    val activeChallenge by CloudflareDetector.activeChallenge.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var plugins by remember { mutableStateOf<List<RemotePluginItem>>(emptyList()) }
@@ -179,6 +184,11 @@ fun BrowseScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            CloudflareAlertBanner(
+                challenge = activeChallenge,
+                onOpenWebView = onOpenWebView,
+                onDismiss = { CloudflareDetector.dismiss() }
+            )
             PrimaryTabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
@@ -200,6 +210,47 @@ fun BrowseScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            ),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { onOpenUnifiedBrowse() }
+                                .testTag("browse_unified_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.TravelExplore,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Unified Multi-Source Browse", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "Query all sources with Genre, include/exclude Tags, Status & Sort filters.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                     item {
                         Text(
                             text = "Built-in sources",

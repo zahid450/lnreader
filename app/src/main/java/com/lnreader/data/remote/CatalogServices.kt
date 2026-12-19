@@ -32,15 +32,29 @@ object NetworkClient {
             .build()
     }
 
-    suspend fun getText(url: String): String = withContext(Dispatchers.IO) {
+    suspend fun getText(url: String, sourceName: String = hostLabel(url)): String = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url).get().build()
         http.newCall(request).execute().use { response ->
+            val bodyStr = response.body?.string().orEmpty()
+            val challenge = CloudflareDetector.inspectResponse(
+                url = url,
+                sourceName = sourceName,
+                response = response,
+                bodyPreview = bodyStr
+            )
+            if (challenge != null) {
+                CloudflareDetector.report(challenge)
+                throw CloudflareChallengeException(challenge)
+            }
             if (!response.isSuccessful) {
                 throw IOException("HTTP ${response.code}: ${response.message}")
             }
-            response.body?.string() ?: ""
+            bodyStr
         }
     }
+
+    private fun hostLabel(url: String): String =
+        runCatching { java.net.URI(url).host?.removePrefix("www.") ?: "Source" }.getOrDefault("Source")
 }
 
 @Serializable

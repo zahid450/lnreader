@@ -154,3 +154,58 @@ data class NovelTimeStat(
     val pluginId: String,
     val timeSpent: Long
 )
+
+@Entity(
+    tableName = "ChapterTranslation",
+    indices = [
+        Index(value = ["chapterId", "targetLanguage"], unique = true),
+        Index(value = ["novelId"])
+    ]
+)
+data class ChapterTranslationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val chapterId: Long,
+    val novelId: Long,
+    val targetLanguage: String,
+    val translatedTitle: String,
+    val translatedContent: String,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "PronunciationRule",
+    indices = [
+        Index(value = ["pattern"])
+    ]
+)
+data class PronunciationRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pattern: String,
+    val replacement: String,
+    val wholeWord: Boolean = true,
+    val caseSensitive: Boolean = false,
+    val enabled: Boolean = true
+)
+
+@Entity(
+    tableName = "DownloadQueue",
+    indices = [
+        Index(value = ["novelId"], unique = true)
+    ]
+)
+data class DownloadQueueEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val novelId: Long,
+    val novelName: String,
+    val novelCover: String? = null,
+    val status: String = "QUEUED",
+    val completedChapters: Int = 0,
+    val totalChapters: Int = 0,
+    val skippedChapters: Int = 0,
+    val errorMessage: String? = null,
+    val challengedUrl: String? = null,
+    val autoExportAfter: Boolean = false,
+    val unreadOnly: Boolean = true,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

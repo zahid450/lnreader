@@ -49,15 +49,18 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.lnreader.data.ai.configureAppCheck
 import com.lnreader.data.importer.BookImporter
 import com.lnreader.data.preferences.AppSettings
 import com.lnreader.ui.navigation.Route
 import com.lnreader.ui.screens.browse.BrowseScreen
 import com.lnreader.ui.screens.browse.BrowseSourceScreen
 import com.lnreader.ui.screens.browse.GlobalSearchScreen
+import com.lnreader.ui.screens.browse.UnifiedBrowseScreen
 import com.lnreader.ui.screens.history.HistoryScreen
 import com.lnreader.ui.screens.library.LibraryScreen
 import com.lnreader.ui.screens.more.AboutScreen
+import com.lnreader.ui.screens.more.AiSettingsScreen
 import com.lnreader.ui.screens.more.AppearanceSettingsScreen
 import com.lnreader.ui.screens.more.CategoriesScreen
 import com.lnreader.ui.screens.more.DownloadsScreen
@@ -66,6 +69,7 @@ import com.lnreader.ui.screens.more.MoreScreen
 import com.lnreader.ui.screens.more.ReaderSettingsScreen
 import com.lnreader.ui.screens.more.RepositoriesScreen
 import com.lnreader.ui.screens.more.StatisticsScreen
+import com.lnreader.ui.screens.more.TtsSettingsScreen
 import com.lnreader.ui.screens.novel.NovelDetailScreen
 import com.lnreader.ui.screens.reader.ReaderScreen
 import com.lnreader.ui.screens.updates.UpdatesScreen
@@ -83,6 +87,8 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent before any UI or ViewModels.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         val app = application as LNReaderApplication
@@ -230,6 +236,8 @@ private fun LNReaderAppShell(
                             repository = app.repository,
                             settingsStore = app.settingsStore,
                             settings = settings,
+                            downloadManager = app.downloadManager,
+                            exportManager = app.exportManager,
                             onOpenNovel = { id -> navController.navigate(Route.NovelDetail(id)) },
                             onOpenBrowse = { navigateTopTab(Route.Browse) },
                             onOpenCategories = { navController.navigate(Route.Categories) }
@@ -257,6 +265,7 @@ private fun LNReaderAppShell(
                                 navController.navigate(Route.BrowseSource(pId, pName, site, q))
                             },
                             onOpenGlobalSearch = { q -> navController.navigate(Route.GlobalSearch(q)) },
+                            onOpenUnifiedBrowse = { navController.navigate(Route.UnifiedBrowse) },
                             onOpenRepositories = { navController.navigate(Route.Repositories) },
                             onOpenWebView = { title, url -> navController.navigate(Route.WebView(title, url)) },
                             onOpenNovel = { id -> navController.navigate(Route.NovelDetail(id)) }
@@ -273,6 +282,8 @@ private fun LNReaderAppShell(
                             onOpenAppearanceSettings = { navController.navigate(Route.AppearanceSettings) },
                             onOpenReaderSettings = { navController.navigate(Route.ReaderSettings) },
                             onOpenGeneralSettings = { navController.navigate(Route.GeneralSettings) },
+                            onOpenAiSettings = { navController.navigate(Route.AiSettings) },
+                            onOpenTtsSettings = { navController.navigate(Route.TtsSettings) },
                             onOpenAbout = { navController.navigate(Route.About) }
                         )
                     }
@@ -294,7 +305,16 @@ private fun LNReaderAppShell(
                             initialQuery = args.initialQuery,
                             repository = app.repository,
                             onBack = { navController.popBackStack() },
-                            onOpenNovel = { id -> navController.navigate(Route.NovelDetail(id)) }
+                            onOpenNovel = { id -> navController.navigate(Route.NovelDetail(id)) },
+                            onOpenWebView = { title, url -> navController.navigate(Route.WebView(title, url)) }
+                        )
+                    }
+                    composable<Route.UnifiedBrowse> {
+                        UnifiedBrowseScreen(
+                            repository = app.repository,
+                            onBack = { navController.popBackStack() },
+                            onOpenNovel = { id -> navController.navigate(Route.NovelDetail(id)) },
+                            onOpenWebView = { title, url -> navController.navigate(Route.WebView(title, url)) }
                         )
                     }
                     composable<Route.NovelDetail> { entry ->
@@ -302,6 +322,7 @@ private fun LNReaderAppShell(
                         NovelDetailScreen(
                             novelId = args.novelId,
                             repository = app.repository,
+                            downloadManager = app.downloadManager,
                             onBack = { navController.popBackStack() },
                             onOpenChapter = { nId, cId -> navController.navigate(Route.Reader(nId, cId)) },
                             onOpenWebView = { title, url -> navController.navigate(Route.WebView(title, url)) }
@@ -315,7 +336,8 @@ private fun LNReaderAppShell(
                             repository = app.repository,
                             settingsStore = app.settingsStore,
                             settings = settings,
-                            onBack = { navController.popBackStack() }
+                            onBack = { navController.popBackStack() },
+                            onOpenTtsSettings = { navController.navigate(Route.TtsSettings) }
                         )
                     }
                     composable<Route.WebView> { entry ->
@@ -332,8 +354,11 @@ private fun LNReaderAppShell(
                     composable<Route.Downloads> {
                         DownloadsScreen(
                             repository = app.repository,
+                            downloadManager = app.downloadManager,
+                            exportManager = app.exportManager,
                             onBack = { navController.popBackStack() },
-                            onOpenChapter = { nId, cId -> navController.navigate(Route.Reader(nId, cId)) }
+                            onOpenChapter = { nId, cId -> navController.navigate(Route.Reader(nId, cId)) },
+                            onOpenWebView = { title, url -> navController.navigate(Route.WebView(title, url)) }
                         )
                     }
                     composable<Route.Statistics> {
@@ -362,6 +387,22 @@ private fun LNReaderAppShell(
                     }
                     composable<Route.GeneralSettings> {
                         GeneralSettingsScreen(
+                            settingsStore = app.settingsStore,
+                            settings = settings,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                    composable<Route.AiSettings> {
+                        AiSettingsScreen(
+                            repository = app.repository,
+                            settingsStore = app.settingsStore,
+                            settings = settings,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                    composable<Route.TtsSettings> {
+                        TtsSettingsScreen(
+                            repository = app.repository,
                             settingsStore = app.settingsStore,
                             settings = settings,
                             onBack = { navController.popBackStack() }

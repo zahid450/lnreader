@@ -4,11 +4,14 @@ import com.lnreader.data.local.AppDatabase
 import com.lnreader.data.local.CategoryEntity
 import com.lnreader.data.local.CategoryWithCount
 import com.lnreader.data.local.ChapterEntity
+import com.lnreader.data.local.ChapterTranslationEntity
+import com.lnreader.data.local.DownloadQueueEntity
 import com.lnreader.data.local.DownloadedChapterItem
 import com.lnreader.data.local.HistoryItem
 import com.lnreader.data.local.NovelCategoryEntity
 import com.lnreader.data.local.NovelEntity
 import com.lnreader.data.local.NovelTimeStat
+import com.lnreader.data.local.PronunciationRuleEntity
 import com.lnreader.data.local.RepositoryEntity
 import com.lnreader.data.local.UpdateItem
 import com.lnreader.data.remote.GutendexBook
@@ -26,6 +29,9 @@ class LNReaderRepository(private val db: AppDatabase) {
     private val chapterDao = db.chapterDao()
     private val categoryDao = db.categoryDao()
     private val repositoryDao = db.repositoryDao()
+    private val translationDao = db.translationDao()
+    private val pronunciationDao = db.pronunciationDao()
+    private val downloadQueueDao = db.downloadQueueDao()
 
     private fun nowIso(): String =
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date())
@@ -41,11 +47,21 @@ class LNReaderRepository(private val db: AppDatabase) {
     val libraryCount: Flow<Int> = novelDao.observeLibraryCount()
     val sourcesCount: Flow<Int> = novelDao.observeSourcesCount()
     val topNovelsByTime: Flow<List<NovelTimeStat>> = novelDao.observeTopNovelsByTime()
+    val translationCount: Flow<Int> = translationDao.observeTranslationCount()
+    val pronunciationRules: Flow<List<PronunciationRuleEntity>> = pronunciationDao.observeRules()
+    val downloadQueue: Flow<List<DownloadQueueEntity>> = downloadQueueDao.observeQueue()
 
     fun observeNovel(novelId: Long): Flow<NovelEntity?> = novelDao.observeNovelById(novelId)
     fun observeChapters(novelId: Long): Flow<List<ChapterEntity>> = chapterDao.observeChaptersForNovel(novelId)
     fun observeChapter(chapterId: Long): Flow<ChapterEntity?> = chapterDao.observeChapterById(chapterId)
     fun observeNovelCategoryIds(novelId: Long): Flow<List<Long>> = categoryDao.observeCategoryIdsForNovel(novelId)
+
+    suspend fun getNovelById(novelId: Long): NovelEntity? = novelDao.getNovelById(novelId)
+    suspend fun getNovelsByIds(ids: List<Long>): List<NovelEntity> =
+        if (ids.isEmpty()) emptyList() else novelDao.getNovelsByIds(ids)
+    suspend fun getLibraryNovelsList(): List<NovelEntity> = novelDao.getLibraryNovelsList()
+    suspend fun getAllKnownNovels(): List<NovelEntity> = novelDao.getAllKnownNovels()
+    suspend fun getChaptersForNovel(novelId: Long): List<ChapterEntity> = chapterDao.getChaptersForNovel(novelId)
 
     suspend fun getNovelByPath(pluginId: String, path: String): NovelEntity? =
         novelDao.getNovelByPath(pluginId, path)
@@ -273,4 +289,62 @@ class LNReaderRepository(private val db: AppDatabase) {
     suspend fun updateRepositoryUrl(id: Long, url: String) = repositoryDao.updateRepositoryUrl(id, url.trim())
     suspend fun toggleRepository(id: Long, enabled: Boolean) = repositoryDao.setEnabled(id, enabled)
     suspend fun deleteRepository(id: Long) = repositoryDao.deleteRepository(id)
+
+    // AI Translation cache
+    suspend fun getChapterTranslation(chapterId: Long, targetLanguage: String): ChapterTranslationEntity? =
+        translationDao.getTranslation(chapterId, targetLanguage)
+
+    suspend fun saveChapterTranslation(
+        chapterId: Long,
+        novelId: Long,
+        targetLanguage: String,
+        translatedTitle: String,
+        translatedContent: String
+    ) {
+        translationDao.upsertTranslation(
+            ChapterTranslationEntity(
+                chapterId = chapterId,
+                novelId = novelId,
+                targetLanguage = targetLanguage,
+                translatedTitle = translatedTitle,
+                translatedContent = translatedContent,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteChapterTranslation(chapterId: Long, targetLanguage: String) =
+        translationDao.deleteTranslation(chapterId, targetLanguage)
+
+    suspend fun clearAllTranslations() = translationDao.clearAllTranslations()
+
+    // TTS Pronunciation Dictionary
+    suspend fun getEnabledPronunciationRules(): List<PronunciationRuleEntity> =
+        pronunciationDao.getEnabledRules()
+
+    suspend fun savePronunciationRule(rule: PronunciationRuleEntity) =
+        pronunciationDao.upsertRule(rule)
+
+    suspend fun setPronunciationRuleEnabled(id: Long, enabled: Boolean) =
+        pronunciationDao.setEnabled(id, enabled)
+
+    suspend fun deletePronunciationRule(id: Long) =
+        pronunciationDao.deleteRule(id)
+
+    // Download Queue
+    suspend fun upsertDownloadQueueItem(item: DownloadQueueEntity) =
+        downloadQueueDao.upsert(item)
+
+    suspend fun getNextPendingDownload(): DownloadQueueEntity? =
+        downloadQueueDao.getNextPending()
+
+    suspend fun deleteDownloadQueueItem(id: Long) =
+        downloadQueueDao.deleteById(id)
+
+    suspend fun clearCompletedDownloadQueue() =
+        downloadQueueDao.clearCompleted()
+
+    suspend fun clearAllDownloadQueue() =
+        downloadQueueDao.clearAll()
 }
+

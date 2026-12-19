@@ -17,6 +17,7 @@ sealed interface Route {
     ) : Route
 
     @Serializable data class GlobalSearch(val initialQuery: String = "") : Route
+    @Serializable data object UnifiedBrowse : Route
     @Serializable data class NovelDetail(val novelId: Long) : Route
     @Serializable data class Reader(val novelId: Long, val chapterId: Long) : Route
     @Serializable data class WebView(val title: String, val url: String) : Route
@@ -28,5 +29,7 @@ sealed interface Route {
     @Serializable data object AppearanceSettings : Route
     @Serializable data object ReaderSettings : Route
     @Serializable data object GeneralSettings : Route
+    @Serializable data object AiSettings : Route
+    @Serializable data object TtsSettings : Route
     @Serializable data object About : Route
 }

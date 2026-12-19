@@ -21,6 +21,15 @@ interface NovelDao {
     @Query("SELECT * FROM Novel WHERE pluginId = :pluginId AND path = :path LIMIT 1")
     suspend fun getNovelByPath(pluginId: String, path: String): NovelEntity?
 
+    @Query("SELECT * FROM Novel WHERE inLibrary = 1 ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getLibraryNovelsList(): List<NovelEntity>
+
+    @Query("SELECT * FROM Novel WHERE id IN (:ids)")
+    suspend fun getNovelsByIds(ids: List<Long>): List<NovelEntity>
+
+    @Query("SELECT * FROM Novel ORDER BY lastUpdatedAt DESC LIMIT 60")
+    suspend fun getAllKnownNovels(): List<NovelEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNovelIgnore(novel: NovelEntity): Long
 
@@ -289,3 +298,67 @@ interface RepositoryDao {
     @Query("DELETE FROM Repository WHERE id = :id")
     suspend fun deleteRepository(id: Long)
 }
+
+@Dao
+interface TranslationDao {
+    @Query("SELECT * FROM ChapterTranslation WHERE chapterId = :chapterId AND targetLanguage = :targetLanguage LIMIT 1")
+    suspend fun getTranslation(chapterId: Long, targetLanguage: String): ChapterTranslationEntity?
+
+    @Query("SELECT * FROM ChapterTranslation WHERE chapterId = :chapterId ORDER BY updatedAt DESC")
+    fun observeTranslationsForChapter(chapterId: Long): Flow<List<ChapterTranslationEntity>>
+
+    @Query("SELECT COUNT(*) FROM ChapterTranslation")
+    fun observeTranslationCount(): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTranslation(entity: ChapterTranslationEntity): Long
+
+    @Query("DELETE FROM ChapterTranslation WHERE chapterId = :chapterId AND targetLanguage = :targetLanguage")
+    suspend fun deleteTranslation(chapterId: Long, targetLanguage: String)
+
+    @Query("DELETE FROM ChapterTranslation")
+    suspend fun clearAllTranslations()
+}
+
+@Dao
+interface PronunciationDao {
+    @Query("SELECT * FROM PronunciationRule ORDER BY id DESC")
+    fun observeRules(): Flow<List<PronunciationRuleEntity>>
+
+    @Query("SELECT * FROM PronunciationRule WHERE enabled = 1 ORDER BY LENGTH(pattern) DESC, id DESC")
+    suspend fun getEnabledRules(): List<PronunciationRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRule(rule: PronunciationRuleEntity): Long
+
+    @Query("UPDATE PronunciationRule SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Query("DELETE FROM PronunciationRule WHERE id = :id")
+    suspend fun deleteRule(id: Long)
+}
+
+@Dao
+interface DownloadQueueDao {
+    @Query("SELECT * FROM DownloadQueue ORDER BY id ASC")
+    fun observeQueue(): Flow<List<DownloadQueueEntity>>
+
+    @Query("SELECT * FROM DownloadQueue WHERE status IN ('QUEUED', 'RUNNING') ORDER BY id ASC LIMIT 1")
+    suspend fun getNextPending(): DownloadQueueEntity?
+
+    @Query("SELECT * FROM DownloadQueue WHERE novelId = :novelId LIMIT 1")
+    suspend fun getByNovelId(novelId: Long): DownloadQueueEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: DownloadQueueEntity): Long
+
+    @Query("DELETE FROM DownloadQueue WHERE status IN ('SUCCEEDED', 'SKIPPED')")
+    suspend fun clearCompleted()
+
+    @Query("DELETE FROM DownloadQueue WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM DownloadQueue")
+    suspend fun clearAll()
+}
+

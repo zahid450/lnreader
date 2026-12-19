@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -76,9 +77,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lnreader.data.downloads.BatchDownloadManager
 import com.lnreader.data.local.ChapterEntity
+import com.lnreader.data.remote.CloudflareDetector
 import com.lnreader.data.remote.GutendexService
 import com.lnreader.data.repository.LNReaderRepository
+import com.lnreader.ui.components.CloudflareAlertBanner
 import com.lnreader.ui.components.NovelCoverImage
 import kotlinx.coroutines.launch
 
@@ -87,6 +91,7 @@ import kotlinx.coroutines.launch
 fun NovelDetailScreen(
     novelId: Long,
     repository: LNReaderRepository,
+    downloadManager: BatchDownloadManager,
     onBack: () -> Unit,
     onOpenChapter: (novelId: Long, chapterId: Long) -> Unit,
     onOpenWebView: (title: String, url: String) -> Unit
@@ -97,6 +102,7 @@ fun NovelDetailScreen(
     val chapters by repository.observeChapters(novelId).collectAsStateWithLifecycle(initialValue = emptyList())
     val allCategories by repository.categoriesWithCount.collectAsStateWithLifecycle(initialValue = emptyList())
     val assignedCatIds by repository.observeNovelCategoryIds(novelId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val activeChallenge by CloudflareDetector.activeChallenge.collectAsStateWithLifecycle()
 
     var isSyncing by remember { mutableStateOf(false) }
     var syncError by remember { mutableStateOf<String?>(null) }
@@ -217,6 +223,13 @@ fun NovelDetailScreen(
                 .padding(padding),
             contentPadding = PaddingValues(bottom = 96.dp)
         ) {
+            item {
+                CloudflareAlertBanner(
+                    challenge = activeChallenge,
+                    onOpenWebView = onOpenWebView,
+                    onDismiss = { CloudflareDetector.dismiss() }
+                )
+            }
             // Hero Header
             item {
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -301,11 +314,31 @@ fun NovelDetailScreen(
                         onClick = {
                             scope.launch {
                                 val added = repository.toggleNovelInLibrary(currentNovel.id)
-                                Toast.makeText(
-                                    context,
-                                    if (added) "Added to library" else "Removed from library",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                if (added && !currentNovel.isLocal) {
+                                    val queueMsg = downloadManager.enqueueNovels(
+                                        listOf(currentNovel.id),
+                                        triggeredByAutoAdd = true
+                                    )
+                                    val toastText = if (queueMsg.isNotBlank()) "Added • $queueMsg" else "Added to library"
+                                    Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        if (added) "Added to library" else "Removed from library",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    )
+                    NovelActionButton(
+                        icon = Icons.Rounded.Download,
+                        label = "Download",
+                        highlighted = false,
+                        onClick = {
+                            scope.launch {
+                                val msg = downloadManager.enqueueNovels(listOf(currentNovel.id))
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         }
                     )
